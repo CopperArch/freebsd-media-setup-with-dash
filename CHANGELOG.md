@@ -8,6 +8,9 @@ Since 2026-10-09 the number updates by itself: every change merged to
 `.github/workflows/bump-version.yml`, which also adds the change to this
 file. A pull request that edits `VERSION` itself is left as it is.
 
+## 0.6.26 - 2026-12-04
+- Security check: --accept also acknowledges account changes you made yourself (#32)
+
 ## 0.6.25 - 2026-12-03
 - Dashboard panes: right-click Copy/Paste menu
 
