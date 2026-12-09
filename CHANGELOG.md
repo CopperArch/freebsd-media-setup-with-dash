@@ -8,6 +8,10 @@ Since 2026-10-09 the number updates by itself: every change merged to
 `.github/workflows/bump-version.yml`, which also adds the change to this
 file. A pull request that edits `VERSION` itself is left as it is.
 
+## 0.6.27 - 2026-12-09
+- Daily routine: quick runs wait for the full run; sturdier DuckDNS updates
+- Guided setup in the browser, and an update popup with Update / Skip / Later
+
 ## 0.6.26 - 2026-12-04
 - Security check: --accept also acknowledges account changes you made yourself (#32)
 
