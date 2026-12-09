@@ -22,10 +22,14 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-PY=python3.11
-if ! command -v "$PY" >/dev/null 2>&1 || ! "$PY" -c 'import yaml' 2>/dev/null; then
+PY=""
+for p in python3.11 python3.12 python3; do
+    if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import yaml' 2>/dev/null; then PY=$p; break; fi
+done
+if [ -z "$PY" ]; then
     echo "Installing Python 3.11 + PyYAML (needed by the setup)…"
     env ASSUME_ALWAYS_YES=yes pkg install -y python311 py311-pyyaml
+    PY=python3.11
 fi
 
 exec "$PY" installer/web.py "$@"
