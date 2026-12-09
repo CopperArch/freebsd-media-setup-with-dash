@@ -1163,6 +1163,44 @@ def _give_state_to_owner():
             pass
 
 
+CAM_SEARCH_STAMP = os.path.join(POSTER_STATE_DIR, "cam-search.last")
+
+
+def cam_upgrade_search(force=False):
+    """Actively search for a better copy of every CAM/TS-class movie whose
+    Radarr profile allows upgrades; Radarr then replaces the file. RSS alone
+    only catches releases that happen to appear in the feed. Nightly (force)
+    and every 3 hours from the hourly run; the time gate keeps indexers from
+    backing off."""
+    stamp = CAM_SEARCH_STAMP
+    try:
+        if not force and time.time() - os.path.getmtime(stamp) < 3 * 3600 - 300:
+            return
+    except OSError:
+        pass
+    log("CAM upgrade search:")
+    try:
+        profiles = {p["id"]: p for p in arr_get(RADARR, "/qualityprofile")}
+        cams = [m for m in arr_get(RADARR, "/movie") if m.get("monitored") and
+                (((m.get("movieFile") or {}).get("quality") or {}).get("quality") or {}).get("name") in CAM_QUALITIES]
+        ids = [m["id"] for m in cams if profiles.get(m.get("qualityProfileId"), {}).get("upgradeAllowed")]
+        stuck = [m["title"] for m in cams if m["id"] not in ids]
+        if stuck:
+            log(f"  [WARN] {len(stuck)} CAM movie(s) can't upgrade (their Radarr profile has "
+                f"'Upgrades Allowed' off): {', '.join(stuck[:5])}")
+        if ids:
+            request("POST", f"{RADARR['url']}/api/v3/command",
+                    {"X-Api-Key": RADARR["key"], "Content-Type": "application/json"},
+                    json.dumps({"name": "MoviesSearch", "movieIds": ids}).encode())
+            log(f"  [FIX ] Radarr: searching for better copies of {len(ids)} CAM movie(s)")
+        elif not stuck:
+            log("  [OK]   Radarr: no CAM movies to upgrade")
+        os.makedirs(os.path.dirname(stamp), exist_ok=True)
+        open(stamp, "w").close()
+    except Exception as e:
+        log(f"  [WARN] Radarr CAM upgrade search failed: {e}")
+
+
 def _has_english(langs):
     return any(l.strip().lower() in ("eng", "en", "english") for l in langs)
 
@@ -1288,8 +1326,11 @@ def foreign_dub_purge(dry=False):
 
 def main():
     # exe + badges also run hourly (daily-routine.sh --quick); the rest nightly.
-    what = sys.argv[1:] or ["english", "qbit", "exe", "foreigndub", "dual", "imax",
-                            "blackthumbs", "badges"]
+    what = sys.argv[1:]
+    if "camsearch-gated" in what:
+        what = what + ["camsearch"]
+    what = what or ["english", "qbit", "exe", "foreigndub", "dual", "imax",
+                            "blackthumbs", "badges", "camsearch"]
     jails = installed_jails(["qbittorrent", "sonarr", "radarr"])
     if "qbit" in what:
         if "qbittorrent" in jails:
@@ -1352,6 +1393,16 @@ def main():
                 _give_state_to_owner()
         else:
             log("[SKIP] poster badges need the jellyfin jail")
+    if "camsearch" in what:
+        # Nightly (default run) always; the hourly --quick run passes
+        # "camsearch-gated", which searches at most every 3 hours.
+        if "radarr" in jails and RADARR["key"]:
+            try:
+                cam_upgrade_search(force="camsearch-gated" not in what)
+            finally:
+                _give_state_to_owner()
+        else:
+            log("[SKIP] CAM upgrade search needs the radarr jail with an API key")
 
 
 if __name__ == "__main__":

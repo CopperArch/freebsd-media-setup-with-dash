@@ -370,6 +370,9 @@ if [ "$QUICK" = true ] && [ -x "$ROOT/.local/bin/media-heal.py" ]; then
     # Jellyfin poster badges: CAM tag off within the hour of an upgrade.
     banner "Poster badges (CAM + IMDb rating)"
     "$ROOT/.local/bin/media-heal.py" badges 2>&1 | tee -a "$LOG"
+    # Better copies of CAM movies: searched every 3 hours (the script
+    # skips the run if the last search was under 3 hours ago).
+    "$ROOT/.local/bin/media-heal.py" camsearch-gated 2>&1 | tee -a "$LOG"
 fi
 
 if [ "$QUICK" = true ]; then
