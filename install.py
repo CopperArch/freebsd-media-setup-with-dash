@@ -129,7 +129,7 @@ def main() -> int:
                 "reach the internet) ===\n"
                 "Any provider works as long as it gives you a WireGuard config "
                 "-- three with real free/cheap tiers:\n"
-                "  ProtonVPN (free):  https://protonvpn.com/support/wireguard-configuration-generator/\n"
+                "  ProtonVPN (free):  https://protonvpn.com/support/wireguard-configurations\n"
                 "  Windscribe (free): https://windscribe.com/getconfig/wireguard\n"
                 "  Surfshark:         https://surfshark.com/download/router  "
                 "(Manual setup -> WireGuard)\n"
@@ -256,7 +256,7 @@ def main() -> int:
         else:
             log("  VPN             -> NOT configured; qBittorrent/Sonarr/Radarr have "
                 "no internet access until you add a WireGuard config and re-run. "
-                "Free options: https://protonvpn.com/support/wireguard-configuration-generator/ "
+                "Free options: https://protonvpn.com/support/wireguard-configurations "
                 "or https://windscribe.com/getconfig/wireguard")
     if profile.use_media_stack:
         if profile.plex_claim:

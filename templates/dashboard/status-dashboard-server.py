@@ -67,7 +67,7 @@ OPEN_LINKS = {
     "nextcloud":       f"http://{jail_ip('nextcloud')}",
     "caddy":           f"http://{jail_ip('caddy')}",
     "openrouter_keys": "https://openrouter.ai/keys",
-    "protonvpn_wg":    "https://protonvpn.com/support/wireguard-configuration-generator/",
+    "protonvpn_wg":    "https://protonvpn.com/support/wireguard-configurations",
     "windscribe_wg":   "https://windscribe.com/getconfig/wireguard",
     "surfshark_wg":    "https://surfshark.com/download/router",
 }
@@ -701,33 +701,85 @@ def fix_pkg_upgrade(args):
     return rc == 0, out[-3500:] or "pkg upgrade complete"
 
 
-# ── CopperBSD only: update the distribution to the latest version on GitHub ─
-# CopperBSD ships this project behind its own dashboard and installs an
-# updater at the path below. It does not exist on a plain FreeBSD install, so
-# both entry points report that and do nothing there.
-UPDATER = "/usr/local/libexec/copperbsd-update"
+# ── Project updates from GitHub ─────────────────────────────────────────────
+# CopperBSD installs its own updater (it also updates the desktop and the
+# native dashboard); a plain FreeBSD install gets freebsd-media-update from
+# this project. Both answer --check / --notes the same way. New versions are
+# OFFERED (popup with what's new, Update / Skip / Later), never applied unasked.
+UPDATERS = ("/usr/local/libexec/copperbsd-update", "/usr/local/libexec/freebsd-media-update")
+UPDATE_SKIP = Path("/var/db/freebsd-media-update.skip")
+
+
+def _updater():
+    return next((u for u in UPDATERS if Path(u).exists()), None)
+
+
+def _vtuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
+
+
+def _changes_since(changelog, current):
+    """CHANGELOG.md sections ('## 0.6.27 - 2026-12-09' + '- item' lines) newer
+    than the installed version, newest first, PR numbers dropped."""
+    out, cur = [], None
+    for line in (changelog or "").splitlines():
+        m = re.match(r"##\s+(\d+\.\d+\.\d+)\s*(?:-\s*(\S+))?", line)
+        if m:
+            cur = {"version": m.group(1), "date": m.group(2) or "", "items": []}
+            if _vtuple(cur["version"]) > _vtuple(current):
+                out.append(cur)
+            else:
+                cur = None
+            continue
+        if cur is not None and line.startswith("- "):
+            cur["items"].append(re.sub(r"\s*\(#\d+\)\s*$", "", line[2:].strip())[:300])
+    return out[:30]
 
 
 def update_check():
-    """installed/latest CopperBSD version, for the dashboard's Update button.
-    Read-only: the updater's --check only fetches the VERSION file."""
-    info = {"installed": "unknown", "latest": "unknown", "available": "unknown"}
-    if not Path(UPDATER).exists():
+    """installed/latest version, what the newer versions add, and whether the
+    offered version was skipped. Read-only: the updater only fetches files."""
+    info = {"installed": "unknown", "latest": "unknown", "available": "unknown",
+            "changes": [], "skipped": False}
+    upd = _updater()
+    if not upd:
         info["error"] = "updater not installed"
         return info
-    rc, out = sh([UPDATER, "--check"], timeout=45)
+    info["updater"] = Path(upd).name
+    rc, out = sh([upd, "--check"], timeout=45)
     for line in (out or "").splitlines():
         k, sep, v = line.partition("=")
-        if sep and k.strip() in info:
+        if sep and k.strip() in ("installed", "latest", "available"):
             info[k.strip()] = v.strip()[:40]
+    if info["available"] == "yes":
+        rc, notes = sh([upd, "--notes"], timeout=45)
+        if rc == 0:
+            info["changes"] = _changes_since(notes, info["installed"])
+        try:
+            info["skipped"] = UPDATE_SKIP.read_text().strip() == info["latest"]
+        except OSError:
+            pass
     return info
 
 
 def fix_copperbsd_update(args):
-    if not Path(UPDATER).exists():
-        return False, "the CopperBSD updater is not installed on this system"
-    rc, out = sh(_root_argv([UPDATER]), timeout=3600)
+    """Apply the offered update (id kept for the native CopperBSD dashboard)."""
+    upd = _updater()
+    if not upd:
+        return False, "no updater is installed on this system"
+    rc, out = sh(_root_argv([upd]), timeout=3600)
+    if rc == 0:
+        UPDATE_SKIP.unlink(missing_ok=True)
     return rc == 0, out[-3500:] or "update finished"
+
+
+def fix_update_skip(args):
+    info = update_check()
+    if info.get("available") != "yes":
+        return True, "no update is being offered"
+    UPDATE_SKIP.write_text(info["latest"] + "\n")
+    return True, (f"Version {info['latest']} skipped. You'll be offered the next "
+                  "version when it comes out.")
 
 
 def fix_daily_routine_quick(args):
@@ -786,6 +838,7 @@ FIXES = {
     "restart_service": fix_restart_service,
     "pool_add_drive": fix_pool_add_drive,
     "copperbsd_update": fix_copperbsd_update,
+    "update_skip": fix_update_skip,
 }
 
 
