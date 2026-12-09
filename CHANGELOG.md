@@ -8,6 +8,9 @@ Since 2026-10-09 the number updates by itself: every change merged to
 `.github/workflows/bump-version.yml`, which also adds the change to this
 file. A pull request that edits `VERSION` itself is left as it is.
 
+## 0.6.29 - 2026-12-09
+- media-heal: search for better copies of CAM movies every 3 hours
+
 ## 0.6.28 - 2026-12-09
 - media-heal: remove imported files with no English audio, block Russian dub groups
 
