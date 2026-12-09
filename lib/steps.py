@@ -729,9 +729,22 @@ def configure_public_access(ctx: Ctx, accept) -> tuple[bool, str]:
             subs = [d.split(".duckdns.org")[0] for _, d in hostnames
                    if d.endswith(".duckdns.org")]
             ok, out = c.plat.ddns_update_duckdns(subs, c.profile.ddns_token)
-            script = (f"#!/bin/sh\ncurl -fsS -m 15 "
-                     f"\"https://www.duckdns.org/update?domains={','.join(subs)}"
-                     f"&token={c.profile.ddns_token}&ip=\" >/dev/null 2>&1\n")
+            # DuckDNS answers HTTP 200 with "KO" on a bad token and 502 now
+            # and then: check the body, retry once, and log failures only
+            # (kept to the last 500 lines) so a broken update is visible.
+            script = (
+                "#!/bin/sh\n"
+                "LOG=/var/log/duckdns-update.log\n"
+                f"URL=\"https://www.duckdns.org/update?domains={','.join(subs)}"
+                f"&token={c.profile.ddns_token}&ip=\"\n"
+                "for try in 1 2; do\n"
+                "    r=$(curl -sS -m 20 \"$URL\" 2>&1)\n"
+                "    case \"$r\" in OK*) exit 0 ;; esac\n"
+                "    [ $try = 1 ] && sleep 15\n"
+                "done\n"
+                "echo \"$(date -Iseconds) FAIL: $(printf %s \"$r\" | head -c 80)\" >> \"$LOG\"\n"
+                "tail -n 500 \"$LOG\" > \"$LOG.tmp\" && mv \"$LOG.tmp\" \"$LOG\"\n"
+                "exit 1\n")
             dst = Path("/usr/local/freebsd-media-setup/scripts/duckdns-update.sh")
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(script); dst.chmod(0o700)
