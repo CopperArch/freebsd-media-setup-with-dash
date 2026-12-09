@@ -968,6 +968,12 @@ def install_dashboard(ctx: Ctx, accept) -> tuple[bool, str]:
         # Project version, shown in the dashboard's About panel (click the logo).
         if (c.repo / "VERSION").exists():
             render_file(c.repo / "VERSION", share / "VERSION", c.v, mode=0o644)
+        # The updater the dashboard's update popup runs (as root, through the
+        # repair server). Copied verbatim: it reads the project's own VERSION.
+        upd = c.tpl / "scripts" / "media-update.sh"
+        if upd.exists():
+            c.sudo.run(["install", "-m", "555", str(upd),
+                        "/usr/local/libexec/freebsd-media-update"], timeout=30)
 
         # Seed config: API keys (blank, chmod 600) + the VPN-confined group,
         # kept in sync with stack.yaml so collector and repair server agree.
