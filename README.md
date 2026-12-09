@@ -13,6 +13,31 @@ instead of a firewall container, ZFS for storage.
 
 ![The dashboard](docs/screenshots/dashboard.png)
 
+## Quick start: guided setup
+
+```sh
+git clone https://github.com/CopperArch/freebsd-media-setup-with-dash.git
+cd freebsd-media-setup-with-dash
+./setup.sh            # asks doas/sudo, installs Python + PyYAML if needed
+```
+
+It prints an address to open in your browser. The setup goes one step at a
+time — this computer, storage, apps, VPN, outside access, logins, email
+alerts, maintenance, Plex — explaining each one, with buttons that open the
+pages where you get what it asks for (WireGuard configs, DuckDNS, Cloudflare,
+Gmail app passwords, Plex claim). Paste a WireGuard config and the fields fill
+themselves in. Answers are checked and saved as you go, so you can stop and
+come back. `--remote` lets you use it from another computer at home;
+`--dry-run` is a practice run that changes nothing.
+
+## Updates
+
+Nothing updates by itself. The dashboard checks GitHub every few hours, and
+when there's a new version a popup lists what it adds, with **Update now**,
+**Skip this update** and **Later**. Update now fetches the new version and
+re-runs the installer with your saved answers. From a shell:
+`freebsd-media-update --check`, `--notes`, or no option to update.
+
 ## What it does
 
 1. **Asks a few questions**, in a graphical wizard or in the terminal, or
