@@ -31,6 +31,22 @@ banner() { log ""; log "========== $* =========="; }
 QUICK=false
 [ "${1:-}" = "--quick" ] && QUICK=true
 
+# Running marker: the hourly --quick run (cron at :00) also lands at the
+# nightly start time, and both would check -- and restart -- the VPN at once.
+# The full run writes its PID here; a quick run that finds it alive skips this
+# hour. A stale marker (crashed run) is ignored.
+RUNNING="$ROOT/.dbmedia/state/daily-routine.running"
+mkdir -p "$(dirname "$RUNNING")"
+if [ "$QUICK" = true ]; then
+    if [ -s "$RUNNING" ] && kill -0 "$(cat "$RUNNING")" 2>/dev/null; then
+        rm -f "$LOG"
+        exit 0
+    fi
+else
+    echo $$ > "$RUNNING"
+    trap 'rm -f "$RUNNING"' EXIT
+fi
+
 # Managed jails (kept in sync with stack.yaml). VPN-routed ones listed too.
 # Only the ones that exist here: a stack the profile left off (VPN, Nextcloud)
 # has no jails, and "never installed" must not be reported as "down".
