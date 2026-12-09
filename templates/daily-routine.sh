@@ -363,6 +363,10 @@ fi
 if [ "$QUICK" = true ] && [ -x "$ROOT/.local/bin/media-heal.py" ]; then
     banner "Fake-release (executable) scan"
     "$ROOT/.local/bin/media-heal.py" exe 2>&1 | tee -a "$LOG"
+    # English films whose imported file has no English audio: blocklist,
+    # delete, search again.
+    banner "Foreign-dub check"
+    "$ROOT/.local/bin/media-heal.py" foreigndub 2>&1 | tee -a "$LOG"
     # Jellyfin poster badges: CAM tag off within the hour of an upgrade.
     banner "Poster badges (CAM + IMDb rating)"
     "$ROOT/.local/bin/media-heal.py" badges 2>&1 | tee -a "$LOG"

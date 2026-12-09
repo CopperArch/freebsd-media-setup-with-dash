@@ -148,6 +148,9 @@ _FOREIGN_MARKERS = [
     # parses them as English only, so they slipped through.
     r"\b(it|ar|fr|es|de|ru|hi|tr|pl|pt|ua|ko|ja|zh|nl|sv|fa|ur)[\s._-]en\b",
     r"\ben[\s._-](it|ar|fr|es|de|ru|hi|tr|pl|pt|ua|ko|ja|zh|nl|sv|fa|ur)\b",
+    # Russian dub/cam groups with no language word in the title
+    # (e.g. "TS 1080p Dragon Money Studio vk" = Russian-only audio).
+    r"\bdragon[\s._-]?money\b", r"\bvk\b", r"\b(hdrezka|rezka|lostfilm|newstudio|jaskier|kerob|ultradox)\b",
 ]
 # A release that is explicitly an English dub. The *arrs tag "DUBBED"
 # releases with the film's ORIGINAL language (e.g. Chinese), so without this
@@ -1160,9 +1163,132 @@ def _give_state_to_owner():
             pass
 
 
+def _has_english(langs):
+    return any(l.strip().lower() in ("eng", "en", "english") for l in langs)
+
+
+def _foreign_tagged(langs):
+    """True when the file's audio is tagged and none of it is English
+    ('und'/blank = untagged rips, which are nearly always English: skip)."""
+    known = [l.strip().lower() for l in langs if l.strip().lower() not in ("", "und", "unknown", "zxx", "mis", "mul")]
+    return bool(known) and not _has_english(langs)
+
+
+def _english_titled(path):
+    """ffprobe the real file: True if any audio track's title/language says English,
+    or if it can't be probed (then we never delete). Catches mistags like a
+    track tagged 'ton' but titled 'English'."""
+    try:
+        host = _jail_to_host(path)
+        if not host or not os.path.exists(host):
+            return True
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                              "stream_tags=language,title", "-of", "json", host],
+                             capture_output=True, text=True, timeout=120)
+        tags = [st.get("tags", {}) for st in json.loads(out.stdout or "{}").get("streams", [])]
+        if out.returncode or not tags:
+            return True
+        return any(re.search(r"\beng(lish)?\b", (t.get("title", "") + " " + t.get("language", "")), re.I) for t in tags)
+    except Exception:
+        return True
+
+
+def _purge_imported(arr, name, item_label, file_id, file_kind, history, rel_path, search_cmd, opener):
+    """Blocklist the grab behind an imported file, delete the file, drop the torrent, re-search."""
+    dl = None
+    for h in history:
+        if h.get("eventType") == "downloadFolderImported" and \
+           (h.get("data", {}).get("importedPath", "").endswith(rel_path.split("/")[-1])):
+            dl = h.get("downloadId"); break
+    blocked = False
+    for h in history:
+        if h.get("eventType") == "grabbed" and dl and h.get("downloadId") == dl:
+            try:
+                request("POST", f"{arr['url']}/api/v3/history/failed/{h['id']}", {"X-Api-Key": arr["key"]}, b"")
+                blocked = True
+            except Exception as e:
+                log(f"  [WARN] {name}: couldn't blocklist grab for {item_label}: {e}")
+            break
+    request("DELETE", f"{arr['url']}/api/v3/{file_kind}/{file_id}", {"X-Api-Key": arr["key"]})
+    if opener and dl:
+        try:
+            qbit_post(opener, "/api/v2/torrents/delete", {"hashes": dl.lower(), "deleteFiles": "true"})
+        except Exception:
+            pass
+    try:
+        request("POST", f"{arr['url']}/api/v3/command",
+                {"X-Api-Key": arr["key"], "Content-Type": "application/json"},
+                json.dumps(search_cmd).encode())
+    except Exception as e:
+        log(f"  [WARN] {name}: re-search for {item_label} failed: {e}")
+    return blocked
+
+
+def foreign_dub_purge(dry=False):
+    """A release title with no language marker parses as English, so the English-only
+    CFs score it 0 at grab time; Radarr then sees the real audio at import (scores it
+    -10000) but imports it anyway because there was no file to beat. This pass catches
+    those after import: English-original film/series whose file is tagged with audio
+    but has NO English track -> blocklist that release, delete the file + torrent,
+    re-search. Non-English-original titles with no English track are only reported."""
+    opener = None if dry else qbit_login()
+    try:
+        for m in arr_get(RADARR, "/movie"):
+            mf = m.get("movieFile") or {}
+            langs = ((mf.get("mediaInfo") or {}).get("audioLanguages") or "").split("/")
+            if not m.get("hasFile") or not _foreign_tagged(langs):
+                continue
+            lbl = f"{m['title']} ({m.get('year')}) [{'/'.join(langs)}]"
+            if (m.get("originalLanguage") or {}).get("name") != "English":
+                log(f"  [INFO] Radarr: {lbl} has no English audio (original language "
+                    f"{(m.get('originalLanguage') or {}).get('name')}) - left in place")
+                continue
+            if _english_titled(mf.get("path", "")):
+                log(f"  [SKIP] Radarr: {lbl} - a track is titled English (mistagged), kept"); continue
+            if dry:
+                log(f"  [DRY]  Radarr: would purge {lbl}: {mf.get('relativePath')}"); continue
+            hist = arr_get(RADARR, f"/history/movie?movieId={m['id']}")
+            b = _purge_imported(RADARR, "Radarr", lbl, mf["id"], "moviefile", hist, mf.get("relativePath", ""),
+                                {"name": "MoviesSearch", "movieIds": [m["id"]]}, opener)
+            log(f"  [FIX]  Radarr: removed foreign-dub file {lbl} ({'blocklisted' if b else 'not blocklisted'}), re-searching")
+            alert(f"Removed foreign-audio copy of {lbl}; release blocklisted, searching for an English one")
+    except Exception as e:
+        log(f"  [WARN] Radarr foreign-dub check crashed: {e}")
+    try:
+        for s in arr_get(SONARR, "/series"):
+            orig = (s.get("originalLanguage") or {}).get("name")
+            bad = []
+            for f in arr_get(SONARR, f"/episodefile?seriesId={s['id']}"):
+                langs = ((f.get("mediaInfo") or {}).get("audioLanguages") or "").split("/")
+                if _foreign_tagged(langs):
+                    bad.append((f, langs))
+            if not bad:
+                continue
+            if orig != "English":
+                log(f"  [INFO] Sonarr: {s['title']}: {len(bad)} episode(s) with no English audio "
+                    f"(original language {orig}) - left in place")
+                continue
+            hist = None
+            for f, langs in bad:
+                lbl = f"{s['title']} {f.get('relativePath')} [{'/'.join(langs)}]"
+                if _english_titled(f.get("path", "")):
+                    log(f"  [SKIP] Sonarr: {lbl} - a track is titled English (mistagged), kept"); continue
+                if dry:
+                    log(f"  [DRY]  Sonarr: would purge {lbl}"); continue
+                if hist is None:
+                    hist = arr_get(SONARR, f"/history/series?seriesId={s['id']}")
+                eps = [e["id"] for e in arr_get(SONARR, f"/episode?seriesId={s['id']}") if e.get("episodeFileId") == f["id"]]
+                b = _purge_imported(SONARR, "Sonarr", lbl, f["id"], "episodefile", hist, f.get("relativePath", ""),
+                                    {"name": "EpisodeSearch", "episodeIds": eps}, opener)
+                log(f"  [FIX]  Sonarr: removed foreign-dub file {lbl} ({'blocklisted' if b else 'not blocklisted'}), re-searching")
+                alert(f"Removed foreign-audio episode {lbl}; searching for an English one")
+    except Exception as e:
+        log(f"  [WARN] Sonarr foreign-dub check crashed: {e}")
+
+
 def main():
     # exe + badges also run hourly (daily-routine.sh --quick); the rest nightly.
-    what = sys.argv[1:] or ["english", "qbit", "exe", "dual", "imax",
+    what = sys.argv[1:] or ["english", "qbit", "exe", "foreigndub", "dual", "imax",
                             "blackthumbs", "badges"]
     jails = installed_jails(["qbittorrent", "sonarr", "radarr"])
     if "qbit" in what:
@@ -1190,6 +1316,15 @@ def main():
             else:
                 reconcile_english_only(arr, name)
 
+    if "foreigndub" in what:
+        # Imported files with no English audio (title gave no language hint).
+        # Also hourly from --quick.
+        if {"sonarr", "radarr"} <= set(jails) and SONARR["key"] and RADARR["key"]:
+            log("Foreign-dub check (imported files with no English audio):")
+            foreign_dub_purge(dry="--dry-run" in sys.argv[1:])
+        else:
+            log("[SKIP] foreign-dub check needs both sonarr and radarr "
+                "jails with API keys")
     if "dual" in what:
         if {"sonarr", "radarr"} <= set(jails) and SONARR["key"] and RADARR["key"]:
             dual_audio_fallback()
