@@ -62,6 +62,7 @@ SCAN_SKIP_DIRS = (".cache", ".local/share/Trash", ".npm", ".cargo", "node_module
 SCAN_MAX_MB = 200   # skip big media files; malware isn't a 4 GB .mkv
 
 ACCEPT = "--accept" in sys.argv[1:]
+SUDO_TYPO_WINDOW = timedelta(minutes=5)
 fails = []
 
 
@@ -205,6 +206,11 @@ def login_audit():
     now = datetime.now(timezone.utc).astimezone()
     since = now - timedelta(hours=24)
     accepted, failed, sudo_fail, acct = [], {}, 0, []
+    # 2026-12-10: a mistyped password retried straight away is not an attack.
+    # Keep (time, user, tty) of each sudo/doas failure and success; a failure
+    # followed by a success from the same user (same terminal when the log has
+    # one -- doas logs none) within SUDO_TYPO_WINDOW counts as a typo.
+    sudo_fails, sudo_oks = [], []
     with open(AUTH_LOG, errors="replace") as f:
         for line in f:
             ts = log_time(line, now)
@@ -220,6 +226,19 @@ def login_audit():
                 continue
             if re.search(r"(sudo|doas)\b.*(authentication failure|incorrect password|failed)", line):
                 sudo_fail += 1
+                # doas: "failed auth for USER"; sudo/PAM: "... tty=X ... user=USER"
+                fu = (re.search(r"failed auth for (\S+)", line)
+                      or re.search(r"\buser=(\S+)", line)
+                      or re.search(r"sudo(?:\[\d+\])?: +(\S+) : ", line))
+                ft = re.search(r"\b(?:tty|TTY)=(?:/dev/)?([^\s;]+)", line)
+                sudo_fails.append((ts, fu.group(1) if fu else "", ft.group(1) if ft else ""))
+                continue
+            # doas: "USER ran command ..."; sudo: "USER : TTY=X ; ... COMMAND=..."
+            sm = (re.search(r"doas(?:\[\d+\])?: (\S+) ran command", line)
+                  or re.search(r"sudo(?:\[\d+\])?: +(\S+) : +(?!\d+ incorrect).*COMMAND=", line))
+            if sm:
+                st = re.search(r"\bTTY=(?:/dev/)?([^\s;]+)", line)
+                sudo_oks.append((ts, sm.group(1), st.group(1) if st else ""))
     if USER_LOG.exists():
         with open(USER_LOG, errors="replace") as f:
             for line in f:
@@ -252,8 +271,19 @@ def login_audit():
              ", ".join(f"{ip} x{n}" for ip, n in top) + ") — someone is guessing passwords")
     else:
         ok(f"failed SSH logins in the last day: {nfail}")
-    if sudo_fail:
-        warn(f"{sudo_fail} failed sudo/doas password attempt(s) in the last day")
+    def _typo(f):
+        fts, fuser, ftty = f
+        return bool(fuser) and any(
+            u == fuser and (not ftty or not t or t == ftty)
+            and timedelta(0) <= ots - fts <= SUDO_TYPO_WINDOW
+            for ots, u, t in sudo_oks)
+    typos = sum(1 for f in sudo_fails if _typo(f))
+    if sudo_fail - typos:
+        warn(f"{sudo_fail - typos} failed sudo/doas password attempt(s) in the last day"
+             + (f" (plus {typos} typo(s) retried successfully)" if typos else ""))
+    elif typos:
+        ok(f"failed sudo/doas password attempts in the last day: {typos}, "
+           f"all mistypes followed by a successful retry")
     # --accept also acknowledges account changes you made yourself (e.g. your own password
     # change), so they stop showing as a failure for the rest of the 24-hour window.
     ackf = CONF / "intrusion-accepted-account-events.json"
