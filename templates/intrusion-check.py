@@ -158,6 +158,12 @@ def malware_scan():
                    f"--max-scansize={SCAN_MAX_MB}M", "--file-list", str(lst)], timeout=6 * 3600)
     hits = [l for l in out.splitlines() if l.endswith(" FOUND")]
     what = "full home scan" if full else "files changed in the last day"
+    # rc 2 only because files vanished mid-scan (browser temp files) is fine.
+    errs = [l for l in out.splitlines()
+            if l.strip() and not l.endswith(" FOUND")
+            and not re.search(r"No such file or directory|Can't access file", l)]
+    if rc == 2 and not errs:
+        rc = 0
     if hits:
         fail(f"MALWARE found ({what}): " + "; ".join(hits[:10]) +
              (f" (+{len(hits) - 10} more)" if len(hits) > 10 else "") +

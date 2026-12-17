@@ -243,6 +243,42 @@ def collect_sensors():
 _SLOW = {}
 
 
+# A temperature only counts as a problem when it stays high: brief turbo spikes
+# to 95C+ are normal for many CPUs. Readings over the last few minutes live here.
+HEAT_FILE = OUT_DIR / "heat-history.json"
+HEAT_SHARE, HEAT_KEEP = 0.92, 6        # warn when >= 92% of the limit in 4 of the last 6 readings
+# Jails you keep stopped on purpose (one name per line): shown grey, never a fault.
+OFF_ON_PURPOSE_FILE = HOME_DIR / ".config/status-dashboard/off-on-purpose"
+
+
+def off_on_purpose():
+    try:
+        return {l.strip() for l in OFF_ON_PURPOSE_FILE.read_text().splitlines()
+                if l.strip() and not l.startswith("#")}
+    except OSError:
+        return set()
+
+
+def sustained_heat(temps):
+    """The hottest sensor of each chip that has been >= HEAT_SHARE of its limit in
+    most recent readings. Keeps a short history so a single turbo spike never warns."""
+    hot = {}
+    for t in temps:
+        if t.get("crit") and t["value"] >= t["crit"] * HEAT_SHARE:
+            if t["chip"] not in hot or t["value"] > hot[t["chip"]]["value"]:
+                hot[t["chip"]] = t
+    try:
+        hist = json.loads(HEAT_FILE.read_text())
+    except (OSError, ValueError):
+        hist = []
+    hist = (hist + [sorted(hot)])[-HEAT_KEEP:]
+    try:
+        HEAT_FILE.write_text(json.dumps(hist))
+    except OSError:
+        pass
+    return [t for chip, t in hot.items() if sum(chip in h for h in hist) >= 4]
+
+
 def slow(key, fn):
     if key not in _SLOW:
         _SLOW[key] = fn()
@@ -450,6 +486,10 @@ def collect_docker():
             "version": slow("version:" + j, lambda: _jail_version(j)) if up else "",
         })
     lst = sorted(containers, key=lambda c: c["name"])
+    keep_off = off_on_purpose()
+    for c in lst:           # stopped on purpose: the page shows these grey, not red
+        if c["state"] != "running" and c["name"] in keep_off:
+            c["off_on_purpose"] = True
     return {
         "containers": lst,
         "total": len(lst),
@@ -873,7 +913,10 @@ def build_attention(host, disks, docker, vpn, services, media, routine,
                     "Caddy": "caddy", "Nextcloud": "nextcloud"}
 
     if isinstance(docker, dict) and not docker.get("error"):
+        keep_off = off_on_purpose()
         for n in docker.get("not_running", []):
+            if n in keep_off:
+                continue                       # listed in ~/.config/status-dashboard/off-on-purpose
             add(failed, "jail", f"Jail {n} is not running", f"bastille start {n}",
                 {"id": "jail_start", "args": {"name": n}, "label": f"Start {n}"})
         for n in docker.get("unhealthy", []):
@@ -933,10 +976,11 @@ def build_attention(host, disks, docker, vpn, services, media, routine,
         add(todo, "updates", f"{host['updates_pending']} package update(s) pending",
             "sudo pkg upgrade", {"id": "pkg_upgrade", "args": {}, "label": "Upgrade packages"})
 
-    for t in (host.get("sensors") or {}).get("temps", []):
-        crit = t.get("crit")
-        if crit and t["value"] >= crit * 0.92:
-            add(warning, "thermal", f"{t['chip']} {t['label']} at {t['value']}°C (limit {crit:.0f}°C)")
+    # Only heat that lasts (most of the last ~6 minutes), one line per chip.
+    for t in sustained_heat((host.get("sensors") or {}).get("temps", [])):
+        add(warning, "thermal",
+            f"{t['chip']} running hot for several minutes: {t['label']} at {t['value']}°C "
+            f"(limit {t['crit']:.0f}°C) - check the fan and airflow")
 
     cf = (media or {}).get("cloudflare", {})
     for b in cf.get("blocked", []):
@@ -1020,14 +1064,14 @@ def loop(total, every):
 def main():
     t0 = time.time()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    host = guard("host", collect_host)
-    disks = guard("disks", collect_disks)
-    docker = guard("docker", collect_docker)
-    vpn = guard("vpn", collect_vpn)
-    services = guard("services", collect_services)
-    media = guard("media", collect_media)
-    routine = guard("daily_routine", collect_daily_routine)
-    hotplug = guard("hotplug_drives", collect_hotplug_drives)
+    # Independent sources, so they run side by side: the wall time is the
+    # slowest one, not the sum.
+    jobs = {"host": collect_host, "disks": collect_disks, "docker": collect_docker,
+            "vpn": collect_vpn, "services": collect_services, "media": collect_media,
+            "daily_routine": collect_daily_routine, "hotplug_drives": collect_hotplug_drives}
+    with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        futs = {name: ex.submit(guard, name, fn) for name, fn in jobs.items()}
+    host, disks, docker, vpn, services, media, routine, hotplug = (futs[n].result() for n in jobs)
     attention = guard("attention", build_attention,
                       host if isinstance(host, dict) else {},
                       disks if isinstance(disks, dict) else {},
