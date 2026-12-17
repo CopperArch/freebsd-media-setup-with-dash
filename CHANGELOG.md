@@ -8,6 +8,9 @@ Since 2026-10-09 the number updates by itself: every change merged to
 `.github/workflows/bump-version.yml`, which also adds the change to this
 file. A pull request that edits `VERSION` itself is left as it is.
 
+## 0.6.32 - 2026-12-17
+- Dashboard: lock down the local server, quieter heat alarms, jails kept off on purpose (#33)
+
 ## 0.6.31 - 2026-12-10
 - intrusion-check: a sudo/doas typo retried successfully is not a warning
 
