@@ -47,6 +47,11 @@ BIN = _HOME / ".local/bin"
 PORT = 8099
 BIND = "127.0.0.1"
 MAX_BODY = 64 * 1024
+# Addresses the page is opened on. Anything else in the Host header is a DNS-rebinding
+# attempt (a web page that pointed its own name at 127.0.0.1) and is refused.
+ALLOWED_HOSTS = {f"{BIND}:{PORT}", f"localhost:{PORT}"}
+# The only files served: the folder can hold a browser profile and backups.
+STATIC_FILES = {"/", "/index.html", "/status.json", "/VERSION"}
 
 PROWLARR = {"url": f"http://{jail_ip('prowlarr')}:9696",
             "key": load_env().get("PROWLARR_KEY", "")}
@@ -1069,15 +1074,27 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _same_origin(self):
         site = self.headers.get("Sec-Fetch-Site")
-        if site is not None:
-            return site != "cross-site"
+        # "same-site" is not enough: every other web app on 127.0.0.1 (any port)
+        # counts as the same site. Only the page itself, or a typed address.
+        if site is not None and site not in ("same-origin", "none"):
+            return False
         origin = self.headers.get("Origin")
-        if origin:
-            return origin in (f"http://{BIND}:{PORT}", f"http://localhost:{PORT}")
+        if origin and origin != "null":
+            return origin in {f"http://{h}" for h in ALLOWED_HOSTS}
         return True
+
+    def _host_ok(self):
+        return (self.headers.get("Host") or "") in ALLOWED_HOSTS
+
+    def do_HEAD(self):
+        if not self._host_ok() or urlparse(self.path).path not in STATIC_FILES:
+            return self._json(404, {"error": "not found"})
+        return super().do_HEAD()
 
     def do_GET(self):
         route = urlparse(self.path).path
+        if not self._host_ok():
+            return self._json(403, {"error": "unknown host"})
         if route == "/api/job":
             with _job_lock:
                 return self._json(200, dict(_job))
@@ -1092,7 +1109,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"targets": ask_targets()})
         if route == "/api/update-check":
             return self._json(200, update_check())
-        if route.startswith("/api/"):
+        if route not in STATIC_FILES:
             return self._json(404, {"error": "not found"})
         return super().do_GET()
 
@@ -1100,7 +1117,7 @@ class Handler(SimpleHTTPRequestHandler):
         route = urlparse(self.path).path
         if not route.startswith("/api/"):
             return self._json(404, {"error": "not found"})
-        if not self._same_origin():
+        if not self._host_ok() or not self._same_origin():
             return self._json(403, {"error": "cross-origin requests are refused"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
