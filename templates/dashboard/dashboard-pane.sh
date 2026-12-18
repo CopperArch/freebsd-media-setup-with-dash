@@ -158,6 +158,21 @@ else:
 '
 }
 
+# No stalls on rate limits: OpenRouter's FREE models share one pool and often answer "temporarily
+# rate-limited upstream". Every OpenRouter pane passes OpenRouter a fallback list, so a refused request goes
+# straight on to another FREE model (never a paid one) in the same conversation.
+or_fallback() {
+    export OPENCODE_CONFIG_CONTENT="$(python3 -c '
+import json, sys
+me, have = sys.argv[1], []
+try: have = [m["id"] for m in json.load(open(sys.argv[2]))["models"]]
+except Exception: pass
+alt = next((m for m in have if m.endswith(":free") and m.removesuffix(":free") != me.removesuffix(":free")
+            and not m.startswith("openrouter/")), None)
+print(json.dumps({"provider": {"openrouter": {"models": {me: {"options": {"models": [x for x in [me, alt, "openrouter/free"] if x]}}}}}}))
+' "$1" "$HOME/.config/status-dashboard/free-models.json")"
+}
+
 case "$PROG" in
     claude)
         hr "Claude Code"
@@ -215,7 +230,7 @@ case "$PROG" in
     ds)
         hr "DeepSeek — $DEEPSEEK_MODEL (near-free) — file/shell access via opencode"
         if need_key "model $DEEPSEEK_MODEL"; then
-            OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$DEEPSEEK_MODEL"; fi
+            or_fallback "$DEEPSEEK_MODEL"; OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$DEEPSEEK_MODEL"; fi
         fallback "deepseek" ;;
     askoa)
         QUERY="$*"; hr "Ask GLM 5.3 — $OXALPHA_MODEL (near-free, verify at openrouter.ai)"
@@ -225,7 +240,7 @@ case "$PROG" in
     oa)
         hr "GLM 5.3 — $OXALPHA_MODEL (near-free) — file/shell access via opencode"
         if need_key "this pane uses model $OXALPHA_MODEL"; then
-            OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$OXALPHA_MODEL"; fi
+            or_fallback "$OXALPHA_MODEL"; OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$OXALPHA_MODEL"; fi
         fallback "oxalpha" ;;
     askmm)
         QUERY="$*"; hr "Ask Minimax M3 (free)"
@@ -235,7 +250,7 @@ case "$PROG" in
     mm)
         hr "Minimax M3 (free) — file/shell access via opencode"
         if need_key "this pane uses model $MINIMAX_MODEL"; then
-            OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$MINIMAX_MODEL"; fi
+            or_fallback "$MINIMAX_MODEL"; OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$MINIMAX_MODEL"; fi
         fallback "minimax" ;;
     askqw)
         QUERY="$*"; hr "Ask Qwen 3.8 — $QWEN_MODEL (near-free, verify at openrouter.ai)"
@@ -245,7 +260,7 @@ case "$PROG" in
     qw)
         hr "Qwen 3.8 — $QWEN_MODEL (near-free) — file/shell access via opencode"
         if need_key "this pane uses model $QWEN_MODEL"; then
-            OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$QWEN_MODEL"; fi
+            or_fallback "$QWEN_MODEL"; OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$QWEN_MODEL"; fi
         fallback "qwen" ;;
     askgpt)
         QUERY="$*"; hr "Ask ChatGPT ($CHATGPT_MODEL) — PAID, bills OpenRouter"
@@ -255,7 +270,7 @@ case "$PROG" in
     gpt)
         hr "ChatGPT — $CHATGPT_MODEL (PAID, bills OpenRouter) — file/shell access via opencode"
         if need_key "this pane is PAID, model $CHATGPT_MODEL"; then
-            OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$CHATGPT_MODEL"; fi
+            or_fallback "$CHATGPT_MODEL"; OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$CHATGPT_MODEL"; fi
         fallback "chatgpt" ;;
     askgm)
         QUERY="$*"; hr "Ask Gemini ($GEMINI_MODEL) — PAID, bills OpenRouter"
@@ -265,7 +280,7 @@ case "$PROG" in
     gm)
         hr "Gemini — $GEMINI_MODEL (PAID, bills OpenRouter) — file/shell access via opencode"
         if need_key "this pane is PAID, model $GEMINI_MODEL"; then
-            OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$GEMINI_MODEL"; fi
+            or_fallback "$GEMINI_MODEL"; OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$GEMINI_MODEL"; fi
         fallback "gemini" ;;
     askhy)
         QUERY="$*"; hr "Ask Hy4 ($HY4_MODEL) — PAID, bills OpenRouter"
@@ -275,7 +290,7 @@ case "$PROG" in
     hy)
         hr "Hy4 — $HY4_MODEL (PAID, bills OpenRouter) — file/shell access via opencode"
         if need_key "this pane is PAID, model $HY4_MODEL"; then
-            OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$HY4_MODEL"; fi
+            or_fallback "$HY4_MODEL"; OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$HY4_MODEL"; fi
         fallback "hy4" ;;
     free:*)
         # FREE tier -- any model that is $0 on OpenRouter, run through opencode
@@ -296,7 +311,7 @@ case "$PROG" in
                 1)  echo "$MODEL is no longer free on OpenRouter — not starting it, so nothing gets billed."
                     echo "The menu drops it at the next daily routine; pick another FREE model." ;;
                 *)  # 0 = confirmed free now; 2 = couldn't check, trust last night's list
-                    OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$MODEL" ;;
+                    or_fallback "$MODEL"; OPENROUTER_API_KEY="$DEEPSEEK_API_KEY" opencode --model "openrouter/$MODEL" ;;
             esac
         fi
         fallback "free model" ;;
