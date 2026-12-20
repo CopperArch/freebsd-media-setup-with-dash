@@ -8,6 +8,9 @@ Since 2026-10-09 the number updates by itself: every change merged to
 `.github/workflows/bump-version.yml`, which also adds the change to this
 file. A pull request that edits `VERSION` itself is left as it is.
 
+## 0.6.34 - 2026-12-20
+- Media heal: wake indexers the hourly VPN rotation put into backoff (#34)
+
 ## 0.6.33 - 2026-12-18
 - Dashboard AI panes: fall back to another free model when OpenRouter rate-limits
 
