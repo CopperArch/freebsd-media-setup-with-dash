@@ -8,6 +8,9 @@ Since 2026-10-09 the number updates by itself: every change merged to
 `.github/workflows/bump-version.yml`, which also adds the change to this
 file. A pull request that edits `VERSION` itself is left as it is.
 
+## 0.6.35 - 2026-12-20
+- Seerr naming: drop the unused jellyseerr package/rc entries, fix the README (#35)
+
 ## 0.6.34 - 2026-12-20
 - Media heal: wake indexers the hourly VPN rotation put into backoff (#34)
 
