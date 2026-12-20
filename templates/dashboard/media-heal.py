@@ -47,6 +47,7 @@ QBIT = {"url": f"http://{jail_ip('qbittorrent')}:8080",
 RADARR = {"url": f"http://{jail_ip('radarr')}:7878", "key": KEYS.get("RADARR_KEY", "")}
 SONARR = {"url": f"http://{jail_ip('sonarr')}:8989", "key": KEYS.get("SONARR_KEY", "")}
 JELLYFIN = {"url": f"http://{jail_ip('jellyfin')}:8096", "key": KEYS.get("JELLYFIN_KEY", "")}
+PROWLARR = {"url": f"http://{jail_ip('prowlarr')}:9696", "key": KEYS.get("PROWLARR_KEY", "")}
 
 
 def log(msg):
@@ -1379,6 +1380,52 @@ def foreign_dub_purge(dry=False):
         log(f"  [WARN] Sonarr foreign-dub check crashed: {e}")
 
 
+def heal_indexer_backoff():
+    """Wake indexers the hourly VPN rotation knocked into failure backoff
+    (ported from the Linux edition's --indexers mode, 2026-12-20). A rotation
+    blip can fail one Prowlarr query, and Prowlarr then skips that indexer for
+    up to a day; the nightly run only comes round once. Cheap when nothing is
+    in backoff: one status query. Otherwise a test-all, which lifts the
+    backoff for every indexer that answers now."""
+    log("Indexer backoff check:")
+    h = {"X-Api-Key": PROWLARR["key"]}
+    try:
+        status = json.load(request("GET", f"{PROWLARR['url']}/api/v1/indexerstatus", h, timeout=20))
+    except Exception as e:
+        log(f"[WARN] can't read Prowlarr indexer status ({e})")
+        return
+    held = [x for x in status if x.get("disabledTill")]
+    if not held:
+        log("[OK]   no indexers in failure backoff")
+        return
+    try:
+        names = {i["id"]: i.get("name", "?") for i in
+                 json.load(request("GET", f"{PROWLARR['url']}/api/v1/indexer", h, timeout=30))}
+    except Exception:
+        names = {}
+    waiting = ", ".join(sorted(names.get(x.get("indexerId"), str(x.get("indexerId"))) for x in held))
+    for attempt in (1, 2):   # Prowlarr may still be settling after the rotation
+        try:
+            res = json.load(request("POST", f"{PROWLARR['url']}/api/v1/indexer/testall",
+                                    {**h, "Content-Type": "application/json"}, data=b"{}", timeout=300))
+            bad = [names.get(r.get("id"), str(r.get("id"))) for r in res if not r.get("isValid")]
+            log(f"[FIX ] tested all indexers (in backoff: {waiting})"
+                + (f"; still failing: {', '.join(sorted(bad))}" if bad else "; all answer now"))
+            return
+        except urllib.error.HTTPError as e:
+            # testall answers 400 when any indexer fails its test; the passing
+            # ones are cleared all the same
+            if e.code == 400:
+                log(f"[FIX ] tested all indexers (in backoff: {waiting}); some still fail")
+                return
+            err = e
+        except Exception as e:
+            err = e
+        if attempt == 1:
+            time.sleep(30)
+    log(f"[WARN] indexer test-all failed ({err}); they stay in backoff until the nightly run")
+
+
 def main():
     # exe + badges also run hourly (daily-routine.sh --quick); the rest nightly.
     what = sys.argv[1:]
@@ -1386,7 +1433,14 @@ def main():
         what = what + ["camsearch"]
     what = what or ["english", "qbit", "exe", "foreigndub", "dual", "imax",
                             "blackthumbs", "badges", "camsearch"]
-    jails = installed_jails(["qbittorrent", "sonarr", "radarr"])
+    jails = installed_jails(["qbittorrent", "sonarr", "radarr", "prowlarr"])
+    if "indexers" in what:
+        if "prowlarr" not in jails:
+            log("[SKIP] no prowlarr jail")
+        elif not PROWLARR["key"]:
+            log("[SKIP] Prowlarr: no API key in media-keys.env")
+        else:
+            heal_indexer_backoff()
     if "qbit" in what:
         if "qbittorrent" in jails:
             o = qbit_login()
