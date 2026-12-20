@@ -331,9 +331,9 @@ profiles/example.yaml      # fill-in template (secrets blank, chmod 600)
   app (Plex is the classic case). They're all centralised in
   `Platform.RC` / `stack.yaml`; after install, `pkg info -D <pkg>` prints the
   port's pkg-message with the exact knob. Confirm and adjust in one place.
-- **`jellyseerr`** may not always be a first-class port; if `pkg install
-  jellyseerr` misses, it falls back to a Node build (`www/node`) — or run Seerr
-  in a Linux jail if you prefer parity with the compose version.
+- **Seerr** (the successor to Jellyseerr and Overseerr) has no FreeBSD package,
+  so its `seerr` jail builds it from source with Node (`www/node`) and runs it
+  as the `seerr` rc.d service.
 - **GPU module.** `firstboot-kde.sh` auto-loads `amdgpu` (your RDNA work) or
   `i915kms`. NVIDIA on FreeBSD is the rough edge — the `nvidia-drm` kmod works
   for display but hardware transcode in Jellyfin/Plex is far less mature than

@@ -79,7 +79,6 @@ class Platform:
         "prowlarr":   "prowlarr",
         "bazarr":     "bazarr",
         "qbittorrent":"qbittorrent-nox",
-        "jellyseerr": "jellyseerr",                 # falls back to node build if absent
         "caddy":      "caddy",
         "wireguard":  "wireguard-tools",
     }
@@ -96,7 +95,6 @@ class Platform:
         "prowlarr":    ("prowlarr", "prowlarr"),
         "bazarr":      ("bazarr", "bazarr"),
         "qbittorrent": ("qbittorrent", "qbittorrent"),
-        "jellyseerr":  ("jellyseerr", "jellyseerr"),
         "caddy":       ("caddy", "caddy"),
     }
 
