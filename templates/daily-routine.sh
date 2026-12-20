@@ -373,6 +373,11 @@ if [ "$QUICK" = true ] && [ -x "$ROOT/.local/bin/media-heal.py" ]; then
     # Better copies of CAM movies: searched every 3 hours (the script
     # skips the run if the last search was under 3 hours ago).
     "$ROOT/.local/bin/media-heal.py" camsearch-gated 2>&1 | tee -a "$LOG"
+    # Indexers the VPN rotation knocked into Prowlarr's day-long failure
+    # backoff get tested again now the tunnel is back (one cheap status
+    # query when none are held).
+    banner "Indexer backoff"
+    "$ROOT/.local/bin/media-heal.py" indexers 2>&1 | tee -a "$LOG"
 fi
 
 if [ "$QUICK" = true ]; then

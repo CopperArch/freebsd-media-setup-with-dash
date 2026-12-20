@@ -254,7 +254,9 @@ shown as "Custom VPN".
    (rebooting at the very end when that installed a new kernel), and log
    pruning. `media-heal.py` makes qBittorrent rebind its port and restart
    its DHT when a vpn reconnect leaves it with 0 DHT nodes and every torrent
-   stuck (one alert per outage, one on recovery), burns badges into
+   stuck (one alert per outage, one on recovery), re-tests any Prowlarr
+   indexer the hourly VPN rotation put into failure backoff (so it isn't
+   skipped for a day), burns badges into
    Jellyfin posters so TV apps show them too (a red **CAM** tag on
    cam/telesync early releases, removed once Radarr upgrades the file,
    and a yellow ★ with the IMDb rating on every movie, series and season),
