@@ -78,7 +78,7 @@ def install_host_packages(ctx: Ctx, accept) -> tuple[bool, str]:
         need += ["smartmontools", "rsync", "clamav", "chkrootkit",
                  "ffmpeg", "dejavu"]
     if ctx.profile.use_dashboard:
-        need += ["tkinter", "librewolf"]
+        need += ["tkinter", "librewolf", "dmidecode"]   # dmidecode: the RAM line on the dashboard
     if ctx.profile.use_vpn_stack:
         need += ["wireguard"]
     names = [ctx.plat.pkg_name(n) for n in need]

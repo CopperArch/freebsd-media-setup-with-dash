@@ -44,6 +44,7 @@ class Platform:
         "curl":          "curl",
         "jq":            "jq",
         "smartmontools": "smartmontools",
+        "dmidecode":     "dmidecode",     # RAM type and speed for the dashboard
         "clamav":        "clamav",        # intrusion-check.py malware scan
         "chkrootkit":    "chkrootkit",    # intrusion-check.py rootkit scan
         "ffmpeg":        "ffmpeg",        # media-heal.py Jellyfin poster badges

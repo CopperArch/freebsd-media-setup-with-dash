@@ -317,7 +317,67 @@ def collect_memory():
     }
 
 
+# Xe cores, vector engines and memory: Intel's published figures, the system doesn't report them.
+ARC_SPECS = {"Arc A310": (6, 96, "4 GB GDDR6"), "Arc A380": (8, 128, "6 GB GDDR6"), "Arc A580": (24, 384, "8 GB GDDR6"),
+             "Arc A750": (28, 448, "8 GB GDDR6"), "Arc A770": (32, 512, "GDDR6"), "Arc B570": (18, 144, "10 GB GDDR6"),
+             "Arc B580": (20, 160, "12 GB GDDR6")}
+
+
+def parse_gpu(raw):
+    """The graphics card in `pciconf -lv`; a separate card before one built into the CPU."""
+    found = []
+    for block in re.split(r"\n(?=\S)", raw):
+        if not re.search(r"class=0x03", block):
+            continue
+        v = re.search(r"vendor\s*=\s*'([^']+)'", block)
+        dev = re.search(r"device\s*=\s*'([^']+)'", block)
+        if not dev:
+            continue
+        short = re.search(r"\[([^\]]+)\]", dev[1])
+        name = short[1] if short else dev[1]
+        maker = re.sub(r"[ ,]*(Corporation|Corp\.?|Inc\.?).*", "", v[1]) if v else ""
+        gpu = {"name": name if name in ARC_SPECS or not maker or name.startswith(maker) else f"{maker} {name}"}
+        if name in ARC_SPECS:
+            gpu["cores"], gpu["engines"], gpu["memory"] = ARC_SPECS[name]
+        found.append((":0:2:0:" in block.split("\n")[0], gpu))
+    return min(found, key=lambda x: x[0])[1] if found else {}
+
+
+def parse_ram(raw):
+    """The memory sticks in `dmidecode -t 17`."""
+    slots = [dict(re.findall(r"^\s+([^:\n]+):[ \t]*(.*)$", b, re.M)) for b in raw.split("Memory Device\n")[1:]]
+    sticks = [(int(m[1]) if m[2] == "G" else int(m[1]) // 1024, s) for s in slots
+              for m in [re.match(r"(\d+) ([GM])i?B", s.get("Size", ""))] if m]
+    if not sticks or not sum(gb for gb, _ in sticks):
+        return {}
+    real = lambda v: "" if v in ("Unknown", "Other", "Not Specified", "None") else v
+    s = sticks[0][1]
+    speed = re.match(r"\d+", s.get("Configured Memory Speed") or s.get("Speed") or "")
+    return {"sticks": len(sticks), "gb": sum(gb for gb, _ in sticks), "slots": len(slots),
+            "each": sticks[0][0] if len({gb for gb, _ in sticks}) == 1 else None,
+            "type": real(s.get("Type", "")), "mts": speed[0] if speed else None, "form": real(s.get("Form Factor", "")),
+            "maker": real(re.sub(r" Technology.*", "", s.get("Manufacturer", "")))}
+
+
+def collect_specs():
+    """What the CPU, graphics card and memory are. dmidecode is optional: without it the RAM line is left out."""
+    num = lambda n: int(sysctl(n)) if sysctl(n).isdigit() else None
+    cpu = {"threads": num("hw.ncpu") or os.cpu_count() or 1}
+    if num("kern.smp.cores"):
+        cpu["cores"] = num("kern.smp.cores")
+    top = re.match(r"\d+", sysctl("dev.cpu.0.freq_levels"))
+    if top:
+        cpu["max_mhz"] = int(top[0])
+    return {"cpu": cpu, "gpu": parse_gpu(run(["pciconf", "-lv"], timeout=10)),
+            "ram": parse_ram(run(["dmidecode", "-t", "17"], timeout=10))}
+
+
+_SPECS = {}
+
+
 def collect_host():
+    if not _SPECS:                      # doesn't change while running
+        _SPECS.update(collect_specs())
     # boottime -> uptime
     bt = sysctl("kern.boottime")
     m = re.search(r"sec = (\d+)", bt)
@@ -370,6 +430,7 @@ def collect_host():
         "load": {"1": load[0], "5": load[1], "15": load[2], "ncpu": ncpu},
         "cpu": {"model": sysctl("hw.model"), "cores": ncpu, **cpu_sample()},
         "memory": collect_memory(),
+        "specs": _SPECS,
         "sensors": collect_sensors(),
         "reboot_required": reboot_required,
         "reboot_packages": [],
